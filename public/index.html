@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ReplyDesk — the desk that never sleeps</title>
+<link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+<header>
+  <div class="brand"><span class="logo">💬</span><div><h1>ReplyDesk</h1><p>The desk that never sleeps · English &amp; Pidgin</p></div></div>
+  <div class="stats">
+    <div><strong id="st-products">–</strong><span>Products</span></div>
+    <div><strong id="st-orders">–</strong><span>Orders</span></div>
+    <div><strong id="st-pending">–</strong><span>Pending approval</span></div>
+    <div><strong id="st-revenue">–</strong><span>Approved revenue</span></div>
+  </div>
+  <nav>
+    <button class="tab active" data-tab="chat">Customer chat</button>
+    <button class="tab" data-tab="catalogue">Catalogue</button>
+    <button class="tab" data-tab="dashboard">Seller dashboard</button>
+  </nav>
+</header>
+
+<main>
+  <!-- CHAT -->
+  <section id="tab-chat" class="panel active">
+    <div class="quick">
+      <button data-q="Abeg, how much be this blender, and una fit deliver tomorrow?">Blender price?</button>
+      <button data-q="How much be generator?">Generator price?</button>
+      <button data-q="I wan buy kettle">I wan buy kettle</button>
+      <button data-q="Wetin una dey sell?">Show catalogue</button>
+    </div>
+    <div id="messages" aria-live="polite"></div>
+    <div id="handover-row" hidden>
+      <button id="handover-btn" class="warn">Talk to human seller</button>
+    </div>
+    <form id="chat-form">
+      <button type="button" id="mic-btn" title="Voice note (speech to text)">🎙️</button>
+      <input id="chat-input" autocomplete="off" placeholder="Ask in English or Pidgin… e.g. how much be fan?">
+      <button type="submit" class="primary">Send</button>
+    </form>
+    <p id="mic-note" class="note"></p>
+  </section>
+
+  <!-- CATALOGUE -->
+  <section id="tab-catalogue" class="panel">
+    <h2>Seller catalogue</h2>
+    <form id="product-form">
+      <input type="hidden" id="pf-id">
+      <label>Name<input id="pf-name" required placeholder="e.g. Binatone Blender 1.5L"></label>
+      <label>Price (₦)<input id="pf-price" type="number" min="1" required placeholder="48500"></label>
+      <label>Stock<input id="pf-stock" type="number" min="0" value="1"></label>
+      <label>Description<input id="pf-desc" placeholder="Short selling point"></label>
+      <div class="row">
+        <button type="submit" class="primary" id="pf-submit">Add product</button>
+        <button type="button" id="pf-cancel" hidden>Cancel edit</button>
+      </div>
+    </form>
+    <div id="product-list"></div>
+  </section>
+
+  <!-- DASHBOARD -->
+  <section id="tab-dashboard" class="panel">
+    <h2>Seller dashboard</h2>
+    <p class="note">Agents never confirm payment or refunds. Only you, the human seller, approve or reject here.</p>
+    <button id="refresh-orders">↻ Refresh orders</button>
+    <div id="order-list"></div>
+    <div id="order-detail" hidden></div>
+  </section>
+</main>
+
+<footer>ReplyDesk demo · catalogue-only answers, no invented prices · human approves every payment</footer>
+<script src="/app.js"></script>
+</body>
+</html>
