@@ -29,3 +29,15 @@ form label{display:block;margin:10px 0;font-size:13px;color:#cbd5e1}form label i
 #order-detail{background:#111827;border:1px solid #334155;border-radius:14px;padding:16px;margin-top:14px}
 footer{text-align:center;color:#64748b;padding:22px;font-size:12px}
 @media(max-width:560px){.stats{grid-template-columns:repeat(2,1fr)}.msg{max-width:94%}}
+
+.filters{flex-wrap:wrap}.filter-btn.active{background:#22c55e;color:#052e16}
+.timeline{list-style:none;padding:0;margin:12px 0}.timeline li{padding:8px 12px;border-left:3px solid #334155;margin-left:6px;color:#94a3b8}
+.timeline li.done{border-left-color:#22c55e;color:#e2e8f0}.timeline li.current{border-left-color:#f59e0b;color:#fff;font-weight:700}
+#receipt-modal{position:fixed;inset:0;background:rgba(2,6,23,.85);display:flex;align-items:center;justify-content:center;z-index:20;padding:16px}
+#receipt-modal[hidden]{display:none}
+.receipt-box{background:#fff;color:#0f172a;border-radius:14px;padding:20px;max-width:520px;width:100%}
+.receipt-box pre{white-space:pre-wrap;font-family:ui-monospace,monospace;font-size:14px;line-height:1.55}
+.receipt-box .note{color:#475569}
+#vn-audio{width:100%;margin-top:10px}
+button:disabled{opacity:.45;cursor:not-allowed}
+@media print{body *{visibility:hidden}#receipt-modal,#receipt-modal *{visibility:visible}#receipt-modal{position:absolute;background:#fff}}

@@ -25,6 +25,58 @@ const sessions = new Map(); // sessionId -> {stage, productId, quantity, name, p
 
 const money = (n) => '₦' + Number(n).toLocaleString('en-NG');
 
+// Normalise Nigerian numbers so +234 803... matches 0803... (spaces/dashes ignored).
+function normalizePhone(raw) {
+  let d = String(raw || '').replace(/\D/g, '');
+  if (d.startsWith('234') && d.length === 13) d = '0' + d.slice(3);
+  return d;
+}
+function receiptText(order) {
+  const lines = [
+    'ReplyDesk receipt',
+    `Order ID: ${order.id}`,
+    `Date: ${new Date(order.createdAt).toLocaleString('en-NG')}`,
+    `Customer: ${order.customer.name || '-'}`,
+    `Phone: ${order.customer.phone || '-'}`,
+    order.customer.address ? `Delivery address: ${order.customer.address}` : null,
+    '---',
+    order.type === 'order' ? `${order.quantity} x ${order.productName} @ ${money(order.unitPrice)} = ${money(order.total)}` : 'Human handover request (no items)',
+    `Total: ${money(order.total || 0)}`,
+    `Status: ${order.status.replace('_', ' ')}`,
+    order.status === 'approved'
+      ? 'Payment approved by the human seller. This receipt records the seller decision; ReplyDesk did not charge any card.'
+      : 'NOT APPROVED YET: no payment has been confirmed. The agent never confirms payment - only the human seller can approve.',
+  ].filter(Boolean);
+  return lines.join('\n');
+}
+function publicOrder(order) {
+  return { ...order, receipt: receiptText(order) };
+}
+function inboxCounts() {
+  return {
+    all: orders.length,
+    pending: orders.filter(o => o.status === 'pending_approval' && o.type === 'order').length,
+    approved: orders.filter(o => o.status === 'approved').length,
+    rejected: orders.filter(o => o.status === 'rejected').length,
+    handovers: orders.filter(o => o.type === 'handover').length,
+  };
+}
+function filterOrders(filter, q) {
+  let list = orders;
+  if (filter === 'pending') list = list.filter(o => o.status === 'pending_approval' && o.type === 'order');
+  else if (filter === 'approved') list = list.filter(o => o.status === 'approved');
+  else if (filter === 'rejected') list = list.filter(o => o.status === 'rejected');
+  else if (filter === 'handovers') list = list.filter(o => o.type === 'handover');
+  const needle = String(q || '').trim().toLowerCase();
+  if (needle) {
+    const digits = needle.replace(/\D/g, '');
+    list = list.filter(o => [o.id, o.customer?.name, o.customer?.phone, o.productName]
+      .some(v => String(v || '').toLowerCase().includes(needle))
+      || (digits && normalizePhone(o.customer?.phone).includes(normalizePhone(digits) || digits)));
+  }
+  return list;
+}
+
 function findProduct(text) {
   const t = ' ' + text.toLowerCase() + ' ';
   let best = null, bestScore = 0;
@@ -64,6 +116,10 @@ function createOrder(session, product) {
     customer: { name: session.name, phone: session.phone, address: session.address },
     status: 'pending_approval',
     createdAt: new Date().toISOString(),
+    statusHistory: [
+      { status: 'created', at: new Date().toISOString() },
+      { status: 'pending_approval', at: new Date().toISOString() },
+    ],
     messages: [
       { from: 'agent', text: `Order ${'created'}: ${session.quantity} × ${product.name} = ${money(product.price * session.quantity)}. A human seller must approve payment before anything is confirmed.`, at: new Date().toISOString() },
     ],
@@ -193,7 +249,22 @@ const server = http.createServer(async (req, res) => {
       if (products.length === before) return send(res, 404, { error: 'Product not found.' });
       return send(res, 200, { ok: true });
     }
-    if (path === '/api/orders' && req.method === 'GET') return send(res, 200, { orders, stats: stats() });
+    if (path === '/api/orders' && req.method === 'GET') {
+      const filter = url.searchParams.get('filter') || 'all';
+      const q = url.searchParams.get('q') || '';
+      return send(res, 200, { orders: filterOrders(filter, q), counts: inboxCounts(), stats: stats() });
+    }
+    if (path === '/api/track' && req.method === 'POST') {
+      const b = await bodyJson(req);
+      const orderId = String(b.orderId || '').trim().toUpperCase();
+      const phone = normalizePhone(b.phone);
+      const order = orders.find(o => o.id.toUpperCase() === orderId);
+      // Same honest not-found for unknown ID and wrong phone: no data leak either way.
+      if (!order || !phone || normalizePhone(order.customer?.phone) !== phone) {
+        return send(res, 404, { error: 'We no fit find that order. Check the order ID and the phone number wey you use place the order, then try again.' });
+      }
+      return send(res, 200, { order: publicOrder(order) });
+    }
     if (path === '/api/stats' && req.method === 'GET') return send(res, 200, stats());
     if (path === '/api/chat' && req.method === 'POST') {
       const b = await bodyJson(req);
@@ -205,7 +276,16 @@ const server = http.createServer(async (req, res) => {
         id: id('RD'), type: 'handover', productName: 'Human handover request',
         quantity: 0, total: 0, status: 'pending_approval', createdAt: new Date().toISOString(),
         customer: { name: b.name || 'Chat customer', phone: b.phone || '', address: '' },
-        messages: [{ from: 'customer', text: String(b.message || 'Customer asked to talk to a human seller.'), at: new Date().toISOString() }],
+        statusHistory: [{ status: 'created', at: new Date().toISOString() }, { status: 'pending_approval', at: new Date().toISOString() }],
+        // Voice-note audio itself is NOT uploaded/stored: metadata only, in-memory.
+        voiceNote: b.voiceNote && typeof b.voiceNote === 'object' ? {
+          durationSec: Math.max(0, Number(b.voiceNote.durationSec) || 0),
+          mimeType: String(b.voiceNote.mimeType || ''),
+          sizeBytes: Math.max(0, Number(b.voiceNote.sizeBytes) || 0),
+          transcript: b.voiceNote.transcript ? String(b.voiceNote.transcript).slice(0, 1000) : '',
+          note: 'Audio stayed in the customer browser; only this metadata was sent. No transcript is shown unless real speech recognition produced one.',
+        } : null,
+        messages: [{ from: 'customer', text: String(b.message || 'Customer asked to talk to a human seller.') + (b.voiceNote ? ' [Voice note recorded in browser - metadata attached, audio not uploaded.]' : ''), at: new Date().toISOString() }],
       };
       orders.unshift(ticket);
       return send(res, 201, { ticket, reply: `Done — human seller don get your request (${ticket.id}). Dem go reply you here / for dashboard soon.` });
@@ -218,6 +298,8 @@ const server = http.createServer(async (req, res) => {
       if (om[2] === 'status') {
         if (!['approved','rejected','pending_approval'].includes(b.status)) return send(res, 400, { error: 'Invalid status.' });
         order.status = b.status;
+        order.statusHistory = order.statusHistory || [];
+        order.statusHistory.push({ status: b.status, at: new Date().toISOString() });
         if (b.status === 'approved' && order.type === 'order') {
           const p = products.find(x => x.id === order.productId);
           if (p && !order.stockDeducted) { p.stock = Math.max(0, p.stock - order.quantity); order.stockDeducted = true; }

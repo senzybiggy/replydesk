@@ -17,6 +17,7 @@
   </div>
   <nav>
     <button class="tab active" data-tab="chat">Customer chat</button>
+    <button class="tab" data-tab="track">Track my order</button>
     <button class="tab" data-tab="catalogue">Catalogue</button>
     <button class="tab" data-tab="dashboard">Seller dashboard</button>
   </nav>
@@ -41,6 +42,31 @@
       <button type="submit" class="primary">Send</button>
     </form>
     <p id="mic-note" class="note"></p>
+    <div id="voice-panel" class="card">
+      <h3>🎙️ Voice note for the human seller</h3>
+      <p class="note">Record a short voice note and play it back here. Honest limits: the audio stays in your browser — only note metadata (length/size) is attached to a handover ticket, in memory. A transcript appears only if your browser's real speech recognition (🎙️ above) produced one; we never fake a transcript.</p>
+      <div class="row">
+        <button type="button" id="vn-record">● Record voice note</button>
+        <button type="button" id="vn-stop" hidden>■ Stop</button>
+        <button type="button" id="vn-attach" class="warn" disabled>Attach to handover ticket</button>
+      </div>
+      <p id="vn-status" class="note"></p>
+      <audio id="vn-audio" controls hidden></audio>
+      <p id="vn-transcript" class="note"></p>
+    </div>
+  </section>
+
+  <!-- TRACK -->
+  <section id="tab-track" class="panel">
+    <h2>Track my order</h2>
+    <p class="note">Enter your order ID and the phone number you used when ordering. We only show the order if the phone matches — wrong phone or unknown ID shows nothing.</p>
+    <form id="track-form">
+      <label>Order ID<input id="track-id" required placeholder="e.g. RD-1001" autocomplete="off"></label>
+      <label>Phone number used on the order<input id="track-phone" required placeholder="e.g. 0803 123 4567 or +234 803 123 4567" autocomplete="off"></label>
+      <div class="row"><button type="submit" class="primary">Track order</button></div>
+    </form>
+    <p id="track-error" class="note" role="alert"></p>
+    <div id="track-result" hidden></div>
   </section>
 
   <!-- CATALOGUE -->
@@ -64,12 +90,32 @@
   <section id="tab-dashboard" class="panel">
     <h2>Seller dashboard</h2>
     <p class="note">Agents never confirm payment or refunds. Only you, the human seller, approve or reject here.</p>
+    <div class="row filters" role="tablist" aria-label="Inbox filters">
+      <button data-filter="all" class="filter-btn active">All (<span id="count-all">0</span>)</button>
+      <button data-filter="pending" class="filter-btn">Pending (<span id="count-pending">0</span>)</button>
+      <button data-filter="approved" class="filter-btn">Approved (<span id="count-approved">0</span>)</button>
+      <button data-filter="rejected" class="filter-btn">Rejected (<span id="count-rejected">0</span>)</button>
+      <button data-filter="handovers" class="filter-btn">Handovers (<span id="count-handovers">0</span>)</button>
+    </div>
+    <label>Search inbox<input id="inbox-search" placeholder="Order ID, customer name, phone or product…" autocomplete="off"></label>
     <button id="refresh-orders">↻ Refresh orders</button>
     <div id="order-list"></div>
     <div id="order-detail" hidden></div>
   </section>
 </main>
 
+<div id="receipt-modal" hidden role="dialog" aria-label="Receipt">
+    <div class="receipt-box">
+      <h2>🧾 Receipt</h2>
+      <pre id="receipt-text"></pre>
+      <div class="row">
+        <button id="receipt-copy" class="primary">Copy receipt text</button>
+        <button id="receipt-print">Print receipt</button>
+        <button id="receipt-close">Close</button>
+      </div>
+      <p id="receipt-note" class="note"></p>
+    </div>
+  </div>
 <footer>ReplyDesk demo · catalogue-only answers, no invented prices · human approves every payment</footer>
 <script src="/app.js"></script>
 </body>
