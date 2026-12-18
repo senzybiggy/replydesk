@@ -108,6 +108,7 @@ check('Page has Track tab + voice panel + filters + receipt modal',
 // 11. Sprint 3: health, compare, budget, confirm-cancel
 r = await call('/api/health');
 check('Health reports ai/auth/persistence without secrets', r.data.ok === true && !!r.data.ai && !!r.data.sellerAuth && !JSON.stringify(r.data).match(/sk-|fw_/));
+check('Health reports AI caps', r.data.aiCaps?.perMinuteLimit >= 1 && r.data.aiCaps?.perDayLimit >= r.data.aiCaps?.perMinuteLimit && typeof r.data.aiCaps?.capped === 'boolean', JSON.stringify(r.data.aiCaps));
 r = await post('/api/chat', { sessionId: 't-cmp', message: 'Compare blender and air fryer' });
 check('Compare uses catalogue prices', r.data.reply.includes('₦48,500') && r.data.reply.includes('₦78,500'));
 r = await post('/api/chat', { sessionId: 't-bud', message: 'Wetin I fit buy under 100k?' });

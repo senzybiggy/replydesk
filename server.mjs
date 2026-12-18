@@ -10,8 +10,30 @@ const PORT = process.env.PORT || 4173;
 // Sprint 3: optional Fireworks AI (open-weight model) + optional seller PIN + JSON persistence.
 // Secrets come only from environment variables — never hard-coded, never sent to the browser.
 const FIREWORKS_API_KEY = process.env.FIREWORKS_API_KEY || '';
-const FIREWORKS_MODEL = process.env.FIREWORKS_MODEL || 'accounts/fireworks/models/llama-v3p3-70b-instruct';
+const FIREWORKS_MODEL = process.env.FIREWORKS_MODEL || 'auto';
 const SELLER_PIN = process.env.SELLER_PIN || '';
+// Cost guardrails for the paid AI layer: global caps, counted before each call.
+// Defaults are deliberately small for a public demo; tune via env, no code change.
+const AI_CAP_PER_MINUTE = Math.max(1, Number(process.env.AI_CAP_PER_MINUTE) || 20);
+const AI_CAP_PER_DAY = Math.max(1, Number(process.env.AI_CAP_PER_DAY) || 200);
+const aiCalls = [];
+let lastAiStatus = null;
+let lastAiError = null; // HTTP status of last Fireworks call, for honest diagnostics (no key/body) // timestamps (ms) of attempted Fireworks calls, warm-instance scope
+function aiCapState(now = Date.now()) {
+  while (aiCalls.length && now - aiCalls[0] >= 24 * 60 * 60 * 1000) aiCalls.shift();
+  const lastMinute = aiCalls.filter(t => now - t < 60 * 1000).length;
+  return {
+    perMinuteLimit: AI_CAP_PER_MINUTE, perMinuteUsed: lastMinute,
+    perDayLimit: AI_CAP_PER_DAY, perDayUsed: aiCalls.length,
+    capped: lastMinute >= AI_CAP_PER_MINUTE || aiCalls.length >= AI_CAP_PER_DAY,
+  };
+}
+function reserveAiCall() {
+  const state = aiCapState();
+  if (state.capped) return false;
+  aiCalls.push(Date.now()); // count attempts, including failures/timeouts
+  return true;
+}
 const DATA_FILE = process.env.DATA_FILE || (process.env.VERCEL ? '/tmp/replydesk-data.json' : join(dirname(fileURLToPath(import.meta.url)), 'data.json'));
 
 let seq = 1000;
@@ -171,23 +193,29 @@ function createOrder(session, product) {
 // discards the model reply and falls back to the deterministic answer.
 async function fireworksRephrase(userMessage, groundedReply, product) {
   if (!FIREWORKS_API_KEY) return null;
+  if (!reserveAiCall()) return null; // cap hit -> deterministic catalogue answer
   const facts = product
     ? `Product: ${product.name}. Price: ${money(product.price)}. Stock: ${product.stock}. Description: ${product.description || ''}`
     : 'No matching product in catalogue.';
   const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), 4500);
+  const timer = setTimeout(() => ctrl.abort(), 12000);
+  const models = [...new Set([FIREWORKS_MODEL, 'auto', 'nexus', 'firerouter'])];
   try {
+   for (const model of models) {
     const r = await fetch('https://api.fireworks.ai/inference/v1/chat/completions', {
       method: 'POST', signal: ctrl.signal,
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${FIREWORKS_API_KEY}` },
       body: JSON.stringify({
-        model: FIREWORKS_MODEL, temperature: 0.2, max_tokens: 220,
+        model, temperature: 0.2, max_tokens: 220,
         messages: [
           { role: 'system', content: `You are ReplyDesk, a friendly order-desk assistant for a small seller. Reply in the same language style as the customer (English or Nigerian Pidgin). Use ONLY these catalogue facts, never invent prices, stock, delivery promises or products: ${facts} Grounded answer to rephrase warmly and briefly: ${groundedReply} Never confirm payment or refunds; only the human seller approves payment.` },
           { role: 'user', content: userMessage },
         ],
       }),
     });
+    lastAiStatus = r.status;
+    if (!r.ok) { try { lastAiError = (await r.text()).slice(0, 300); } catch {} }
+    if (r.status === 404 || r.status === 403) continue; // model not included on this plan -> try router next
     if (!r.ok) return null;
     const data = await r.json();
     const text = data.choices?.[0]?.message?.content?.trim();
@@ -195,8 +223,11 @@ async function fireworksRephrase(userMessage, groundedReply, product) {
     const allowed = new Set((groundedReply + ' ' + facts).match(/₦[\d,]+/g) || []);
     const amounts = text.match(/₦[\d,]+/g) || [];
     if (amounts.some(a => !allowed.has(a))) return null; // invented price -> reject
+    lastAiStatus = 200;
     return text;
-  } catch { return null; } finally { clearTimeout(timer); }
+   }
+   return null;
+  } catch { lastAiStatus = 'network/timeout'; return null; } finally { clearTimeout(timer); }
 }
 
 function findTwoProducts(text) {
@@ -334,7 +365,7 @@ const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://localhost');
   const path = url.pathname;
   try {
-    if (path === '/api/health') return send(res, 200, { ok: true, ai: FIREWORKS_API_KEY ? 'fireworks' : 'catalogue-rules', model: FIREWORKS_API_KEY ? FIREWORKS_MODEL : null, sellerAuth: SELLER_PIN ? 'pin' : 'demo-open', persistence: process.env.VERCEL ? 'tmp-json-warm-instance' : 'json-file', restoredFromDisk });
+    if (path === '/api/health') return send(res, 200, { ok: true, ai: FIREWORKS_API_KEY ? 'fireworks' : 'catalogue-rules', model: FIREWORKS_API_KEY ? FIREWORKS_MODEL : null, sellerAuth: SELLER_PIN ? 'pin' : 'demo-open', aiCaps: aiCapState(), lastAiStatus, lastAiError, persistence: process.env.VERCEL ? 'tmp-json-warm-instance' : 'json-file', restoredFromDisk });
     const sellerRoute = (path.startsWith('/api/products') && req.method !== 'GET') || (path === '/api/orders' && req.method === 'GET') || /^\/api\/orders\/.+\/(status|reply)$/.test(path);
     if (sellerRoute && !sellerAuthorized(req)) return send(res, 401, { error: 'Seller PIN required. Unlock seller mode first.' });
     if (path === '/api/products' && req.method === 'GET') return send(res, 200, { products });
@@ -385,8 +416,10 @@ const server = http.createServer(async (req, res) => {
       const result = chat(b.sessionId || 'default', b.message);
       // Fireworks rephrase only for catalogue Q&A (not order-flow state steps).
       if (FIREWORKS_API_KEY && result.product && !result.order && !result.confirm) {
+        const cappedBefore = aiCapState().capped;
         const ai = await fireworksRephrase(String(b.message || ''), result.reply, result.product);
         if (ai) { result.reply = ai; result.ai = 'fireworks'; }
+        else if (cappedBefore) result.aiCapped = true; // honest fallback label
       }
       result.ai = result.ai || 'catalogue-rules';
       return send(res, 200, result);

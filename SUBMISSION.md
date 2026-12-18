@@ -17,7 +17,7 @@ ReplyDesk answers from the catalogue, takes tracked orders, and leaves payment a
 
 ## Technical
 - Zero-dependency Node server + vanilla JS frontend; 36 automated end-to-end tests.
-- Fireworks AI layer: when `FIREWORKS_API_KEY` is set, open-weight Llama 3.3 70B on Fireworks rephrases catalogue-grounded answers; any invented ₦ amount is rejected and the deterministic answer is used. Without a key it honestly runs in catalogue-rules mode (shown in UI + `/api/health`).
+- Fireworks AI layer: when `FIREWORKS_API_KEY` is set, open-weight Llama 3.3 70B on Fireworks rephrases catalogue-grounded answers; any invented ₦ amount is rejected and the deterministic answer is used. Without a key it honestly runs in catalogue-rules mode (shown in UI + `/api/health`). AI calls are capped globally (default 20/minute, 200/day, env-tunable) with catalogue fallback when capped.
 - Nexus Auto was used in VS Code during the build (usage/savings proof captured separately); no closed-model output is presented as Nexus work.
 - Seller PIN auth via `SELLER_PIN` env (timing-safe compare); demo-open when unset, labelled in UI.
 - JSON persistence (`DATA_FILE`); on Vercel `/tmp` survives warm instances only — production would use a database.
