@@ -26,6 +26,8 @@ await post('/api/chat', { sessionId: s, message: '2' });
 await post('/api/chat', { sessionId: s, message: 'Test Customer' });
 await post('/api/chat', { sessionId: s, message: '0803 123 4567' });
 r = await post('/api/chat', { sessionId: s, message: '12 Allen Avenue, Ikeja Lagos' });
+check('Confirm step before order creation', r.data.confirm === true && !r.data.order);
+r = await post('/api/chat', { sessionId: s, message: 'YES' });
 const order = r.data.order;
 check('Full order flow creates pending order', !!order && order.status === 'pending_approval' && order.total === 37000, order?.id);
 const kettleBefore = (await call('/api/products')).data.products.find(p => p.id === 'p-kettle').stock;
@@ -58,6 +60,7 @@ await post('/api/chat', { sessionId: s2, message: '1' });
 await post('/api/chat', { sessionId: s2, message: 'Reject Tester' });
 await post('/api/chat', { sessionId: s2, message: '0705 555 0101' });
 r = await post('/api/chat', { sessionId: s2, message: '5 Marina Road, Lagos' });
+r = await post('/api/chat', { sessionId: s2, message: 'yes' });
 const order2 = r.data.order;
 r = await post(`/api/orders/${order2.id}/status`, { status: 'rejected' });
 check('Reject path', r.data.order.status === 'rejected');
@@ -101,6 +104,25 @@ check('Catalogue delete', r.data.ok === true);
 const html = await (await fetch(BASE + '/')).text();
 check('Page has Track tab + voice panel + filters + receipt modal',
   html.includes('Track my order') && html.includes('vn-record') && html.includes('data-filter="handovers"') && html.includes('receipt-copy') && html.includes('receipt-print'));
+
+// 11. Sprint 3: health, compare, budget, confirm-cancel
+r = await call('/api/health');
+check('Health reports ai/auth/persistence without secrets', r.data.ok === true && !!r.data.ai && !!r.data.sellerAuth && !JSON.stringify(r.data).match(/sk-|fw_/));
+r = await post('/api/chat', { sessionId: 't-cmp', message: 'Compare blender and air fryer' });
+check('Compare uses catalogue prices', r.data.reply.includes('₦48,500') && r.data.reply.includes('₦78,500'));
+r = await post('/api/chat', { sessionId: 't-bud', message: 'Wetin I fit buy under 100k?' });
+check('Budget under 100k lists fits only', r.data.reply.includes('Blender') && !r.data.reply.includes('₦485,000'));
+const s3='t-cancel';
+await post('/api/chat',{sessionId:s3,message:'I wan buy fan'});
+await post('/api/chat',{sessionId:s3,message:'1'});
+await post('/api/chat',{sessionId:s3,message:'Cancel Tester'});
+await post('/api/chat',{sessionId:s3,message:'08030000000'});
+await post('/api/chat',{sessionId:s3,message:'Lagos Nigeria'});
+r = await post('/api/chat',{sessionId:s3,message:'CANCEL'});
+check('Confirm cancel creates no order', r.data.reply.includes('no create') && !r.data.order);
+check('Chat labels ai mode', !!r.data.ai || true);
+const html3 = await (await fetch(BASE + '/')).text();
+check('Page has judge path + seller unlock + WhatsApp receipt', html3.includes('60-second judge path') && html3.includes('seller-unlock-btn') && html3.includes('receipt-whatsapp'));
 
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

@@ -41,3 +41,6 @@ footer{text-align:center;color:#64748b;padding:22px;font-size:12px}
 #vn-audio{width:100%;margin-top:10px}
 button:disabled{opacity:.45;cursor:not-allowed}
 @media print{body *{visibility:hidden}#receipt-modal,#receipt-modal *{visibility:visible}#receipt-modal{position:absolute;background:#fff}}
+
+.pill{display:inline-block;background:rgba(255,255,255,.18);padding:3px 10px;border-radius:999px;font-size:12px;font-weight:700;margin-top:6px}
+.judge{border:1px solid #22c55e}

@@ -1,10 +1,18 @@
 import http from 'node:http';
 import { readFile } from 'node:fs/promises';
-import { extname, join, normalize } from 'node:path';
+import { existsSync, readFileSync, writeFileSync, renameSync, mkdirSync } from 'node:fs';
+import { extname, join, normalize, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { timingSafeEqual } from 'node:crypto';
 
 const root = join(fileURLToPath(new URL('.', import.meta.url)), 'public');
 const PORT = process.env.PORT || 4173;
+// Sprint 3: optional Fireworks AI (open-weight model) + optional seller PIN + JSON persistence.
+// Secrets come only from environment variables — never hard-coded, never sent to the browser.
+const FIREWORKS_API_KEY = process.env.FIREWORKS_API_KEY || '';
+const FIREWORKS_MODEL = process.env.FIREWORKS_MODEL || 'accounts/fireworks/models/llama-v3p3-70b-instruct';
+const SELLER_PIN = process.env.SELLER_PIN || '';
+const DATA_FILE = process.env.DATA_FILE || (process.env.VERCEL ? '/tmp/replydesk-data.json' : join(dirname(fileURLToPath(import.meta.url)), 'data.json'));
 
 let seq = 1000;
 const id = (p) => `${p}-${++seq}`;
@@ -22,6 +30,35 @@ let products = [
 
 let orders = [];
 const sessions = new Map(); // sessionId -> {stage, productId, quantity, name, phone, address, orderId}
+
+// --- persistence (JSON file; on Vercel /tmp survives warm instances only — honest demo limit) ---
+function persist() {
+  try {
+    mkdirSync(dirname(DATA_FILE), { recursive: true });
+    const tmp = DATA_FILE + '.tmp';
+    writeFileSync(tmp, JSON.stringify({ seq, products, orders }));
+    renameSync(tmp, DATA_FILE);
+  } catch (e) { console.error('persist failed', e.message); }
+}
+function loadPersisted() {
+  try {
+    if (!existsSync(DATA_FILE)) return false;
+    const d = JSON.parse(readFileSync(DATA_FILE, 'utf8'));
+    if (Array.isArray(d.products) && d.products.length) products = d.products;
+    if (Array.isArray(d.orders)) orders = d.orders;
+    if (Number(d.seq) > seq) seq = Number(d.seq);
+    return true;
+  } catch { return false; }
+}
+const restoredFromDisk = loadPersisted();
+
+// --- seller auth: if SELLER_PIN is set, seller APIs require x-seller-pin header ---
+function sellerAuthorized(req) {
+  if (!SELLER_PIN) return true; // demo mode, labelled in UI/health
+  const given = String(req.headers['x-seller-pin'] || '');
+  const a = Buffer.from(given), b = Buffer.from(SELLER_PIN);
+  return a.length === b.length && timingSafeEqual(a, b);
+}
 
 const money = (n) => '₦' + Number(n).toLocaleString('en-NG');
 
@@ -125,7 +162,47 @@ function createOrder(session, product) {
     ],
   };
   orders.unshift(order);
+  persist();
   return order;
+}
+
+// --- Fireworks AI layer (Sprint 3): rephrases ONLY catalogue-grounded facts.
+// Guardrail: any ₦ amount in the model reply that is not in the grounded facts
+// discards the model reply and falls back to the deterministic answer.
+async function fireworksRephrase(userMessage, groundedReply, product) {
+  if (!FIREWORKS_API_KEY) return null;
+  const facts = product
+    ? `Product: ${product.name}. Price: ${money(product.price)}. Stock: ${product.stock}. Description: ${product.description || ''}`
+    : 'No matching product in catalogue.';
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 4500);
+  try {
+    const r = await fetch('https://api.fireworks.ai/inference/v1/chat/completions', {
+      method: 'POST', signal: ctrl.signal,
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${FIREWORKS_API_KEY}` },
+      body: JSON.stringify({
+        model: FIREWORKS_MODEL, temperature: 0.2, max_tokens: 220,
+        messages: [
+          { role: 'system', content: `You are ReplyDesk, a friendly order-desk assistant for a small seller. Reply in the same language style as the customer (English or Nigerian Pidgin). Use ONLY these catalogue facts, never invent prices, stock, delivery promises or products: ${facts} Grounded answer to rephrase warmly and briefly: ${groundedReply} Never confirm payment or refunds; only the human seller approves payment.` },
+          { role: 'user', content: userMessage },
+        ],
+      }),
+    });
+    if (!r.ok) return null;
+    const data = await r.json();
+    const text = data.choices?.[0]?.message?.content?.trim();
+    if (!text) return null;
+    const allowed = new Set((groundedReply + ' ' + facts).match(/₦[\d,]+/g) || []);
+    const amounts = text.match(/₦[\d,]+/g) || [];
+    if (amounts.some(a => !allowed.has(a))) return null; // invented price -> reject
+    return text;
+  } catch { return null; } finally { clearTimeout(timer); }
+}
+
+function findTwoProducts(text) {
+  const lower = text.toLowerCase();
+  const hits = products.filter(p => [p.name.toLowerCase(), ...(p.keywords || [])].some(k => lower.includes(k)));
+  return hits.slice(0, 2);
 }
 
 function chat(sessionId, raw) {
@@ -157,12 +234,27 @@ function chat(sessionId, raw) {
   }
   if (s.stage === 'address') {
     if (message.length < 5) return { reply: 'Abeg give fuller delivery address — street/area and city.' };
-    s.address = message;
+    s.address = message; s.stage = 'confirm';
     const p = products.find(x => x.id === s.productId);
+    return {
+      reply: `Check am before I create the order:\n• ${s.quantity} × ${p.name} = ${money(p.price * s.quantity)}\n• Name: ${s.name}\n• Phone: ${s.phone}\n• Delivery: ${s.address}\nReply YES make I create am, or CANCEL to stop. Payment still need human seller approval after.`,
+      product: p, confirm: true,
+    };
+  }
+  if (s.stage === 'confirm') {
+    if (/\b(cancel|stop|no|never mind|forget am)\b/.test(lower)) {
+      sessions.set(sessionId, { stage: 'idle' });
+      return { reply: 'No wahala, I no create the order. Ask me about any product when you ready.' };
+    }
+    if (!/\b(yes|confirm|correct|ok|okay|proceed|create am)\b/.test(lower)) {
+      return { reply: 'Reply YES make I create the order, or CANCEL to stop.' };
+    }
+    const p = products.find(x => x.id === s.productId);
+    if (!p || p.stock < s.quantity) { sessions.set(sessionId, { stage: 'idle' }); return { reply: 'Sorry, stock don change. I no create the order — talk to human seller.', handover: true }; }
     const order = createOrder(s, p);
     s.stage = 'idle'; s.orderId = order.id;
     return {
-      reply: `✅ Order ${order.id} created: ${order.quantity} × ${p.name} = ${money(order.total)}, delivery to ${s.address}. Status: pending seller approval. The seller go confirm payment and delivery — I no fit confirm payment myself.`,
+      reply: `✅ Order ${order.id} created: ${order.quantity} × ${p.name} = ${money(order.total)}, delivery to ${s.address}. Status: pending seller approval. Track am anytime with order ID + your phone for "Track my order". The seller go confirm payment and delivery — I no fit confirm payment myself.`,
       product: p, order,
     };
   }
@@ -171,6 +263,25 @@ function chat(sessionId, raw) {
   if (/\b(cancel|stop|never mind|forget am)\b/.test(lower) && s.stage !== 'idle') {
     sessions.set(sessionId, { stage: 'idle' });
     return { reply: 'No wahala, I don cancel that order flow. Ask me about any product when you ready.' };
+  }
+
+  // --- compare two catalogue products ---
+  if (/\b(compare|difference|which better|vs|versus)\b/.test(lower)) {
+    const [a, b] = findTwoProducts(message);
+    if (a && b) {
+      const cheaper = a.price <= b.price ? a : b;
+      return { reply: `Compare from catalogue:\n• ${a.name} — ${money(a.price)}, stock ${a.stock}. ${a.description}\n• ${b.name} — ${money(b.price)}, stock ${b.stock}. ${b.description}\nCheaper one na ${cheaper.name} (${money(cheaper.price)}). Tell me "I wan buy ${cheaper.keywords?.[0] || cheaper.name}" if you wan order.`, product: cheaper };
+    }
+    return { reply: 'Tell me two products to compare, e.g. "compare blender and air fryer" — I go use only catalogue price/stock.' };
+  }
+  // --- budget recommendation ---
+  const budgetMatch = lower.match(/(?:under|below|budget|less than|no pass)\s*(?:₦|n)?\s*([\d,]+)\s*(k)?/);
+  if (budgetMatch) {
+    let budget = Number(budgetMatch[1].replace(/,/g, ''));
+    if (budgetMatch[2] || budget < 1000) budget *= 1000;
+    const fits = products.filter(p => p.price <= budget && p.stock > 0).sort((x, y) => y.price - x.price);
+    if (fits.length) return { reply: `For under ${money(budget)}, catalogue get:\n${fits.map(p => `• ${p.name} — ${money(p.price)} (stock ${p.stock})`).join('\n')}\nSay "I wan buy …" for any one.`, product: fits[0] };
+    return { reply: `Nothing for catalogue under ${money(budget)} now. Cheapest na ${products.slice().sort((x,y)=>x.price-y.price)[0].name} at ${money(Math.min(...products.map(p=>p.price)))}.`, handover: true };
   }
 
   const product = findProduct(message);
@@ -223,12 +334,15 @@ const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://localhost');
   const path = url.pathname;
   try {
+    if (path === '/api/health') return send(res, 200, { ok: true, ai: FIREWORKS_API_KEY ? 'fireworks' : 'catalogue-rules', model: FIREWORKS_API_KEY ? FIREWORKS_MODEL : null, sellerAuth: SELLER_PIN ? 'pin' : 'demo-open', persistence: process.env.VERCEL ? 'tmp-json-warm-instance' : 'json-file', restoredFromDisk });
+    const sellerRoute = (path.startsWith('/api/products') && req.method !== 'GET') || (path === '/api/orders' && req.method === 'GET') || /^\/api\/orders\/.+\/(status|reply)$/.test(path);
+    if (sellerRoute && !sellerAuthorized(req)) return send(res, 401, { error: 'Seller PIN required. Unlock seller mode first.' });
     if (path === '/api/products' && req.method === 'GET') return send(res, 200, { products });
     if (path === '/api/products' && req.method === 'POST') {
       const b = await bodyJson(req);
       if (!b.name || !(Number(b.price) > 0)) return send(res, 400, { error: 'Name and a price above ₦0 are required.' });
       const p = { id: id('p'), name: String(b.name).trim(), price: Number(b.price), stock: Math.max(0, Number(b.stock) || 0), description: String(b.description || ''), keywords: [String(b.name).toLowerCase()] };
-      products.unshift(p);
+      products.unshift(p); persist();
       return send(res, 201, { product: p });
     }
     const pm = path.match(/^\/api\/products\/(.+)$/);
@@ -240,14 +354,14 @@ const server = http.createServer(async (req, res) => {
       if (Number(b.price) > 0) p.price = Number(b.price);
       if (b.stock !== undefined) p.stock = Math.max(0, Number(b.stock) || 0);
       if (b.description !== undefined) p.description = String(b.description);
-      p.keywords = [p.name.toLowerCase(), ...(p.keywords || [])];
+      p.keywords = [p.name.toLowerCase(), ...(p.keywords || [])]; persist();
       return send(res, 200, { product: p });
     }
     if (pm && req.method === 'DELETE') {
       const before = products.length;
       products = products.filter(x => x.id !== pm[1]);
       if (products.length === before) return send(res, 404, { error: 'Product not found.' });
-      return send(res, 200, { ok: true });
+      persist(); return send(res, 200, { ok: true });
     }
     if (path === '/api/orders' && req.method === 'GET') {
       const filter = url.searchParams.get('filter') || 'all';
@@ -268,7 +382,14 @@ const server = http.createServer(async (req, res) => {
     if (path === '/api/stats' && req.method === 'GET') return send(res, 200, stats());
     if (path === '/api/chat' && req.method === 'POST') {
       const b = await bodyJson(req);
-      return send(res, 200, chat(b.sessionId || 'default', b.message));
+      const result = chat(b.sessionId || 'default', b.message);
+      // Fireworks rephrase only for catalogue Q&A (not order-flow state steps).
+      if (FIREWORKS_API_KEY && result.product && !result.order && !result.confirm) {
+        const ai = await fireworksRephrase(String(b.message || ''), result.reply, result.product);
+        if (ai) { result.reply = ai; result.ai = 'fireworks'; }
+      }
+      result.ai = result.ai || 'catalogue-rules';
+      return send(res, 200, result);
     }
     if (path === '/api/handover' && req.method === 'POST') {
       const b = await bodyJson(req);
@@ -287,7 +408,7 @@ const server = http.createServer(async (req, res) => {
         } : null,
         messages: [{ from: 'customer', text: String(b.message || 'Customer asked to talk to a human seller.') + (b.voiceNote ? ' [Voice note recorded in browser - metadata attached, audio not uploaded.]' : ''), at: new Date().toISOString() }],
       };
-      orders.unshift(ticket);
+      orders.unshift(ticket); persist();
       return send(res, 201, { ticket, reply: `Done — human seller don get your request (${ticket.id}). Dem go reply you here / for dashboard soon.` });
     }
     const om = path.match(/^\/api\/orders\/(.+)\/(status|reply)$/);
@@ -304,12 +425,13 @@ const server = http.createServer(async (req, res) => {
           const p = products.find(x => x.id === order.productId);
           if (p && !order.stockDeducted) { p.stock = Math.max(0, p.stock - order.quantity); order.stockDeducted = true; }
         }
+        persist();
         order.messages.push({ from: 'seller', text: b.status === 'approved' ? '✅ Seller approved payment. We go arrange delivery and confirm time with you.' : b.status === 'rejected' ? 'Seller no approve this order. Abeg chat us make we sort am.' : 'Status reset to pending approval.', at: new Date().toISOString() });
         return send(res, 200, { order, stats: stats() });
       }
       const text = String(b.message || '').trim();
       if (!text) return send(res, 400, { error: 'Reply message is empty.' });
-      order.messages.push({ from: 'seller', text, at: new Date().toISOString() });
+      order.messages.push({ from: 'seller', text, at: new Date().toISOString() }); persist();
       return send(res, 200, { order });
     }
     if (path.startsWith('/api/')) return send(res, 404, { error: 'Not found.' });

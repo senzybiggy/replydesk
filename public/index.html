@@ -8,7 +8,7 @@
 </head>
 <body>
 <header>
-  <div class="brand"><span class="logo">💬</span><div><h1>ReplyDesk</h1><p>The desk that never sleeps · English &amp; Pidgin</p></div></div>
+  <div class="brand"><span class="logo">💬</span><div><h1>ReplyDesk</h1><p>The desk that never sleeps · English &amp; Pidgin</p><p><span id="ai-pill" class="pill">Checking AI mode…</span> <span id="auth-pill" class="pill"></span></p></div></div>
   <div class="stats">
     <div><strong id="st-products">–</strong><span>Products</span></div>
     <div><strong id="st-orders">–</strong><span>Orders</span></div>
@@ -26,11 +26,14 @@
 <main>
   <!-- CHAT -->
   <section id="tab-chat" class="panel active">
+    <div class="card judge"><h3>⚡ 60-second judge path</h3><p class="note">1) Tap <strong>Blender price?</strong> → catalogue-cited answer. 2) Tap <strong>I wan buy kettle</strong> → quantity, name, phone, address, confirm YES. 3) Open <strong>Seller dashboard</strong> → Approve. 4) <strong>Track my order</strong> with the order ID + phone → receipt. The agent never confirms payment; the human seller does.</p></div>
     <div class="quick">
       <button data-q="Abeg, how much be this blender, and una fit deliver tomorrow?">Blender price?</button>
       <button data-q="How much be generator?">Generator price?</button>
       <button data-q="I wan buy kettle">I wan buy kettle</button>
       <button data-q="Wetin una dey sell?">Show catalogue</button>
+      <button data-q="Compare blender and air fryer">Compare blender vs air fryer</button>
+      <button data-q="Wetin I fit buy under 100k?">Under ₦100k?</button>
     </div>
     <div id="messages" aria-live="polite"></div>
     <div id="handover-row" hidden>
@@ -89,6 +92,7 @@
   <!-- DASHBOARD -->
   <section id="tab-dashboard" class="panel">
     <h2>Seller dashboard</h2>
+    <div class="card" id="seller-unlock"><h3>🔐 Seller mode</h3><p class="note" id="seller-auth-note">Checking seller auth…</p><div class="row"><input id="seller-pin" type="password" placeholder="Seller PIN (only if set on server)" autocomplete="off"><button id="seller-unlock-btn" class="primary">Unlock seller mode</button><button id="seller-lock-btn">Lock</button></div></div>
     <p class="note">Agents never confirm payment or refunds. Only you, the human seller, approve or reject here.</p>
     <div class="row filters" role="tablist" aria-label="Inbox filters">
       <button data-filter="all" class="filter-btn active">All (<span id="count-all">0</span>)</button>
@@ -111,6 +115,7 @@
       <div class="row">
         <button id="receipt-copy" class="primary">Copy receipt text</button>
         <button id="receipt-print">Print receipt</button>
+      <button id="receipt-whatsapp">Share on WhatsApp</button>
         <button id="receipt-close">Close</button>
       </div>
       <p id="receipt-note" class="note"></p>

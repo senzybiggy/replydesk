@@ -10,7 +10,8 @@ let lastTranscript = ''; // only ever set from real speech recognition
 let inboxFilter = 'all';
 
 async function api(path, opts = {}) {
-  const r = await fetch(path, { headers: { 'Content-Type': 'application/json' }, ...opts });
+  const pin = sessionStorage.getItem('replydesk-seller-pin') || '';
+  const r = await fetch(path, { ...opts, headers: { 'Content-Type': 'application/json', ...(pin ? { 'x-seller-pin': pin } : {}), ...(opts.headers || {}) } });
   const data = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(data.error || ('Request failed: ' + r.status));
   return data;
@@ -66,7 +67,7 @@ async function sendChat(text) {
   $('#handover-row').hidden = true;
   try {
     const r = await api('/api/chat', { method: 'POST', body: JSON.stringify({ sessionId, message: text }) });
-    addMsg('agent', r.reply, r.product);
+    addMsg('agent', r.reply + (r.ai === 'fireworks' ? '\n\n🤖 Fireworks AI (catalogue-grounded)' : ''), r.product);
     if (r.handover) $('#handover-row').hidden = false;
     if (r.order) { currentOrderId = r.order.id; loadStats(); }
   } catch (e) { addMsg('agent', 'Network wahala: ' + e.message + '. Try again.'); }
@@ -375,6 +376,31 @@ $('#vn-attach').addEventListener('click', async () => {
   } catch (e) { $('#vn-status').textContent = 'Attach fail: ' + e.message; }
 });
 
+/* Sprint 3: health pills, seller unlock, WhatsApp receipt */
+async function loadHealth() {
+  try {
+    const h = await api('/api/health');
+    $('#ai-pill').textContent = h.ai === 'fireworks' ? '🤖 Fireworks AI grounded' : '📚 Catalogue-rules mode (add FIREWORKS_API_KEY for AI)';
+    $('#auth-pill').textContent = h.sellerAuth === 'pin' ? '🔐 Seller PIN on' : '🔓 Demo seller mode';
+    $('#seller-auth-note').textContent = h.sellerAuth === 'pin'
+      ? 'Seller PIN is set on the server. Enter it to unlock catalogue edits and order approvals.'
+      : 'Demo mode: no SELLER_PIN set on server, so seller tools are open for judging. Set SELLER_PIN in production.';
+  } catch { $('#ai-pill').textContent = 'AI mode unknown'; }
+}
+$('#seller-unlock-btn').addEventListener('click', async () => {
+  sessionStorage.setItem('replydesk-seller-pin', $('#seller-pin').value.trim());
+  try { await loadOrders(); $('#seller-auth-note').textContent = '✅ Seller mode unlocked for this browser session.'; }
+  catch (e) { $('#seller-auth-note').textContent = '❌ ' + e.message; }
+});
+$('#seller-lock-btn').addEventListener('click', () => {
+  sessionStorage.removeItem('replydesk-seller-pin'); $('#seller-pin').value = '';
+  $('#seller-auth-note').textContent = 'Seller mode locked in this browser.';
+});
+$('#receipt-whatsapp').addEventListener('click', () => {
+  const text = encodeURIComponent($('#receipt-text').textContent);
+  window.open('https://wa.me/?text=' + text, '_blank');
+});
+
 /* boot */
 addMsg('agent', 'How far! I be ReplyDesk. Ask me price for English or Pidgin — try “Abeg, how much be this blender, and una fit deliver tomorrow?” I answer only from seller catalogue, no invented prices.');
-loadStats(); loadProducts();
+loadStats(); loadProducts(); loadHealth();

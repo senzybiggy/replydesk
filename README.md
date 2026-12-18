@@ -2,7 +2,7 @@
 
 Worldwide voice-and-chat order desk for small sellers who sell through chat and voice notes. A customer asks in English or Pidgin, ReplyDesk answers **from the seller's catalogue only** (with the product cited, never an invented price), collects name/phone/address/quantity, and creates a tracked order. A human seller approves or rejects payment in the dashboard — **the agent never confirms payment or refunds on its own.**
 
-Built for the Fireworks Ultra-fast Buildathon (Indie track, open-weight models only). Nexus Auto in OpenCode was connected on the builder's Mac (usage recorded) but hung repeatedly during Sprint 1, so the core was built directly and Nexus edits follow for continued usage proof. No closed-model output is presented as Nexus work.
+Built for the Fireworks Ultra-fast Buildathon (Indie track, open-weight models only). Nexus Auto was used in VS Code on the builder's Mac during the build (usage/savings proof captured separately). No closed-model output is presented as Nexus work.
 
 ## Run it
 
@@ -14,7 +14,15 @@ node server.mjs
 
 Zero dependencies — Node 18+ only. Change port with `PORT=8080 node server.mjs`.
 
-## Sprint 2 additions (built in a copy 2026-12-16, not yet deployed)
+## Sprint 3 additions (2026-12-18)
+- **Fireworks AI grounded layer:** set `FIREWORKS_API_KEY` (and optionally `FIREWORKS_MODEL`, default `accounts/fireworks/models/llama-v3p3-70b-instruct`) and catalogue Q&A is rephrased by the open-weight model on Fireworks — with a hard guardrail: any ₦ amount not in the catalogue facts rejects the model reply and falls back to the deterministic answer. No key = honest "catalogue-rules mode" pill in UI and `/api/health`. Keys only from env, never in code/browser.
+- **Confirm-before-order:** address step now shows an order summary; customer replies YES to create or CANCEL to stop.
+- **Compare + budget:** "Compare blender and air fryer", "Wetin I fit buy under 100k?" — catalogue-only.
+- **Seller PIN auth:** set `SELLER_PIN` and seller APIs (catalogue writes, order list/approve/reply) require the `x-seller-pin` header (timing-safe compare, unlock UI in dashboard). Unset = demo-open, labelled.
+- **Persistence:** products/orders/sequence saved to JSON (`DATA_FILE`, default `./data.json`; Vercel `/tmp` = warm-instance only). Restored on restart.
+- **WhatsApp receipt share** + 60-second judge path on the chat tab. 36 automated tests.
+
+## Sprint 2 additions
 
 - **Customer order tracking ("Track my order" tab):** order ID + the phone number used on the order. The order is shown only if the phone matches (spaces/dashes ignored, `+234…` and `0…` treated the same, order ID case-insensitive). Wrong phone and unknown ID get the same honest not-found — no data leaks either way. Shows status timeline (created → pending approval → approved/rejected, with times), items, total, delivery address and seller messages.
 - **Receipt:** from the tracking view and from the seller dashboard (list + detail). Clean receipt with order ID, date, customer, phone, items, total and status, plus working **Copy receipt text** and **Print receipt** buttons. Before approval the receipt plainly says **NOT APPROVED YET** — no payment confirmed, and the agent never confirms payment. After approval it records the human seller's decision and states ReplyDesk charged no card.
@@ -46,9 +54,8 @@ Zero dependencies — Node 18+ only. Change port with `PORT=8080 node server.mjs
 
 ## Caveats (honest)
 
-- Demo data is **in-memory**: restarting the server resets products/orders to the seed. No database, no accounts/auth yet — seller and customer views share one page for the demo.
-- Chat understanding is deterministic keyword matching over the catalogue (by design: it cannot invent prices). It is not an LLM call yet; the Fireworks/Nexus model layer is the next sprint, constrained to catalogue facts.
+- Persistence is a JSON file (local `./data.json`; Vercel `/tmp` survives warm instances only, resets on cold start). No database/accounts yet — seller PIN is optional via `SELLER_PIN`, demo-open when unset.
+- Chat core is deterministic catalogue matching (cannot invent prices). Fireworks AI rephrase layer activates only with `FIREWORKS_API_KEY` in env; invented-price replies are rejected. Without a key, UI/health honestly say catalogue-rules mode.
 - No real payment processing: "approve payment" is the seller's recorded decision, not a charge. Delivery times are seller-confirmed after approval.
 - Voice input depends on browser Web Speech API support and mic permission. Voice-note recording needs `MediaRecorder` + mic permission; audio is never uploaded or stored server-side — only metadata on the handover ticket, in memory, lost on restart. No transcript exists unless the browser's speech recognition produced one.
 - Tracking is phone-number-gated only (no accounts/OTP yet): anyone who knows both the order ID and the exact phone used can view that order. Seller dashboard still has no auth — demo only.
-- Sprint 2 was built in a copy on 2026-12-16 and is **not deployed and not pushed** until the builder approves; the live site is still Sprint 1. Nexus proof is still pending the builder's Mac step — this sprint does not claim Nexus built it.
